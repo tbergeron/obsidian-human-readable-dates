@@ -1,6 +1,6 @@
 # Human Readable Dates
 
-An Obsidian plugin that transforms dates into human-readable, relative formats (e.g., "Yesterday", "2 hours ago", "In 3 days") while preserving the original date strings in your notes. Only works in Live Preview mode with seamless cursor-based editing.
+An Obsidian plugin that transforms dates into human-readable, relative formats (e.g., "Yesterday", "2 hours ago", "In 3 days") while preserving the original date strings in your notes. Works in Live Preview (with seamless cursor-based editing) and Reading view.
 
 ## Usage
 
@@ -103,7 +103,7 @@ Unzip the [latest release](https://github.com/tbergeron/obsidian-human-readable-
 ## Requirements
 
 - Obsidian v0.15.0+
-- Live Preview mode
+- Live Preview or Reading view
 
 ## License
 

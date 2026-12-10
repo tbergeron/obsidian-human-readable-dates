@@ -1,4 +1,4 @@
-import { moment, Plugin, PluginSettingTab, App, Setting, editorLivePreviewField } from 'obsidian'
+import { moment, Plugin, PluginSettingTab, App, Setting, editorLivePreviewField, MarkdownView } from 'obsidian'
 import { Range } from '@codemirror/state'
 import { EditorView, Decoration, DecorationSet, ViewPlugin, ViewUpdate, WidgetType } from '@codemirror/view'
 
@@ -307,6 +307,20 @@ function formatDateAsHumanReadable(dateString: string, format: string): string |
 	return parsedDate ? formatRelative(parsedDate) : null;
 }
 
+/**
+ * Human-readable text for a [[target|alias]] link: try the alias as a full
+ * date, then the alias as a time of the target date, then the target.
+ */
+function formatLinkAsHumanReadable(target: string, alias: string | undefined, format: string): string | null {
+	if (alias) {
+		const fromAlias = formatDateAsHumanReadable(alias, format)
+		if (fromAlias) return fromAlias
+		const combined = parseDateWithAliasTime(target, alias, format)
+		if (combined) return formatRelative(combined)
+	}
+	return formatDateAsHumanReadable(target, format)
+}
+
 function formatRelative(parsedDate: Date): string {
 	const now = new Date();
 	const diffMs = parsedDate.getTime() - now.getTime();
@@ -384,6 +398,58 @@ export default class HumanReadableDates extends Plugin {
 		this.registerEditorExtension([
 			this.createLivePreviewExtension()
 		]);
+
+		this.registerMarkdownPostProcessor((el) => this.processReadingView(el));
+	}
+
+	/** Reading view: replace dates in rendered HTML. Skips code and pre. */
+	processReadingView(el: HTMLElement) {
+		const format = this.settings.dateFormat
+		const dateRegex = createDateRegex(format)
+		if (!dateRegex) return
+
+		// Wikilinks are already <a class="internal-link">. Obsidian handles clicks.
+		el.querySelectorAll<HTMLAnchorElement>('a.internal-link').forEach((link) => {
+			const target = link.getAttribute('data-href')
+			if (!target) return
+			const text = link.textContent ?? ''
+			const humanReadable = formatLinkAsHumanReadable(target, text !== target ? text : undefined, format)
+			if (!humanReadable) return
+			const original = text !== target ? `[[${target}|${text}]]` : `[[${target}]]`
+			link.setText(humanReadable)
+			link.setAttribute('title', `Original: ${original}`)
+			link.addClasses(['human-readable-date', 'human-readable-date-link'])
+		})
+
+		const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+			acceptNode: (node) => node.parentElement?.closest('code, pre, a')
+				? NodeFilter.FILTER_REJECT
+				: NodeFilter.FILTER_ACCEPT
+		})
+		const textNodes: Text[] = []
+		while (walker.nextNode()) textNodes.push(walker.currentNode as Text)
+
+		for (const node of textNodes) {
+			const text = node.data
+			const fragment = el.ownerDocument.createDocumentFragment()
+			let last = 0
+			let match
+			dateRegex.lastIndex = 0
+			while ((match = dateRegex.exec(text)) !== null) {
+				const humanReadable = formatDateAsHumanReadable(match[0], format)
+				if (!humanReadable) continue
+				fragment.append(text.slice(last, match.index))
+				fragment.createEl('span', {
+					cls: 'human-readable-date human-readable-date-plain',
+					text: humanReadable,
+					attr: { title: `Original: ${match[0]}` }
+				})
+				last = match.index + match[0].length
+			}
+			if (last === 0) continue
+			fragment.append(text.slice(last))
+			node.replaceWith(fragment)
+		}
 	}
 
 	onunload() {
@@ -407,6 +473,9 @@ export default class HumanReadableDates extends Plugin {
 						selection: view.editor.cm.state.selection,
 						scrollIntoView: false
 					})
+				}
+				if (leaf.view instanceof MarkdownView) {
+					leaf.view.previewMode.rerender(true)
 				}
 			})
 		})
@@ -467,17 +536,7 @@ export default class HumanReadableDates extends Plugin {
 						processedRanges.push({ from, to })
 
 						// Determine date string: prefer alias, fall back to target
-						let humanReadable: string | null = null;
-						if (alias) {
-							humanReadable = formatDateAsHumanReadable(alias, format);
-							if (!humanReadable) {
-								const combined = parseDateWithAliasTime(target, alias, format);
-								if (combined) humanReadable = formatRelative(combined);
-							}
-						}
-						if (!humanReadable) {
-							humanReadable = formatDateAsHumanReadable(target, format);
-						}
+						const humanReadable = formatLinkAsHumanReadable(target, alias, format);
 
 						if (humanReadable) {
 							const cursorInRange = selection.from >= from && selection.from <= to;
@@ -574,7 +633,7 @@ class HumanReadableDatesSettingTab extends PluginSettingTab {
 		this.updateFormatWarning(this.plugin.settings.dateFormat)
 
 		containerEl.createEl('p', {
-			text: 'This plugin only works in live preview mode. Dates show as human-readable text but revert to the original format when you move your cursor over them for editing.',
+			text: 'Works in live preview and reading view. In live preview, dates revert to the original format when you move your cursor over them for editing.',
 			cls: 'setting-item-description'
 		});
 	}
